@@ -1,0 +1,59 @@
+---
+title: "Child Immunization Coverage: A Global Analysis with a Kenya Focus"
+author: "Joy Njoki"
+date: today
+format:
+  html:
+    toc: true
+    code-fold: true
+    embed-resources: true
+    theme: cosmo
+execute:
+  warning: false
+  message: false
+---
+
+## 1. Introduction
+
+Childhood immunization is one of the most effective public health interventions. This report shows how DTP3 vaccination coverage varies across countries and over time, how it relates to child mortality, and where Kenya stands compared with its region and the world.
+
+**Questions**
+
+1.  How has DTP3 coverage changed over time globally and in Kenya?
+2.  How does coverage differ across WHO regions?
+3.  Is higher coverage associated with lower under-five mortality?
+
+## 2. Data
+
+Data come from the World Health Organization's Global Health Observatory (https://www.who.int/data/gho), accessed through its OData API on DATE. Indicators are DTP3 coverage, measles (MCV1) coverage, under-five mortality rate, and life expectancy at birth. Values are modelled country-level estimates.
+
+```{r}
+library(tidyverse)
+library(gtsummary)
+library(scales)
+library(here)
+
+df <- read_csv(here("data", "processed", "immunization_clean.csv"))
+
+latest_year <- max(df$year[!is.na(df$dtp3)])
+latest <- df |> filter(year == latest_year)
+```
+
+The latest year with DTP3 data is **`r latest_year`**, covering **`r n_distinct(latest$country)`** countries and territories.
+
+## 3. Results
+
+### 3.1 Summary by WHO region
+
+```{r}
+latest |>
+  select(region, dtp3, mcv1, u5mr, life_exp) |>
+  tbl_summary(
+    by = region,
+    label = list(dtp3 ~ "DTP3 coverage (%)",
+                 mcv1 ~ "Measles coverage (%)",
+                 u5mr ~ "Under-5 mortality (per 1,000)",
+                 life_exp ~ "Life expectancy (years)"),
+    statistic = all_continuous() ~ "{median} ({p25}, {p75})"
+  )
+
