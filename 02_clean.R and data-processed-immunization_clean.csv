@@ -1,0 +1,59 @@
+library(tidyverse)
+library(janitor)
+library(naniar)
+
+# Helper: read one raw file, keep country rows (both sexes if split by sex),
+# and return country code, year, and the value under a clear name
+prep <- function(file, new_name) {
+  df <- read_csv(file, show_col_types = FALSE)
+  
+  if ("dim1" %in% names(df)) {
+    df <- df |> filter(is.na(dim1) | dim1 == "SEX_BTSX")
+  }
+  
+  df |>
+    filter(spatial_dim_type == "COUNTRY") |>
+    select(country_code = spatial_dim,
+           year = time_dim,
+           !!new_name := numeric_value)
+}
+
+dtp3    <- prep("data/raw/dtp3_raw.csv", "dtp3")
+mcv1    <- prep("data/raw/mcv1_raw.csv", "mcv1")
+u5mr    <- prep("data/raw/u5mr_raw.csv", "u5mr")
+life_ex <- prep("data/raw/life_expectancy_raw.csv", "life_exp")
+
+# Duplicate check: each should print 0 rows
+dtp3    |> count(country_code, year) |> filter(n > 1)
+mcv1    |> count(country_code, year) |> filter(n > 1)
+u5mr    |> count(country_code, year) |> filter(n > 1)
+life_ex |> count(country_code, year) |> filter(n > 1)
+
+# Region for each country (taken from the DTP3 file)
+regions <- read_csv("data/raw/dtp3_raw.csv", show_col_types = FALSE) |>
+  filter(spatial_dim_type == "COUNTRY") |>
+  distinct(country_code = spatial_dim, region = parent_location)
+
+# Country names from the lookup table
+country_names <- read_csv("data/raw/countries_lookup.csv", show_col_types = FALSE) |>
+  select(country_code = code, country = title)
+
+# Combine everything into one table
+combined <- list(dtp3, mcv1, u5mr, life_ex) |>
+  reduce(full_join, by = c("country_code", "year")) |>
+  left_join(regions, by = "country_code") |>
+  left_join(country_names, by = "country_code") |>
+  filter(!is.na(country), !is.na(region)) |>
+  arrange(country, year)
+
+# Missing data summary
+combined |>
+  select(dtp3, mcv1, u5mr, life_exp) |>
+  miss_var_summary()
+
+# Quick sanity check on value ranges
+summary(combined)
+
+# Save the cleaned dataset
+write_csv(combined, "data/processed/immunization_clean.csv")
+glimpse(combined)
