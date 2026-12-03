@@ -2,6 +2,7 @@
 title: "Child Immunization Coverage: A Global Analysis with a Kenya Focus"
 author: "Joy Njoki"
 date: today
+editor: source
 format:
   html:
     toc: true
@@ -19,13 +20,13 @@ Childhood immunization is one of the most effective public health interventions.
 
 **Questions**
 
-1.  How has DTP3 coverage changed over time globally and in Kenya?
-2.  How does coverage differ across WHO regions?
-3.  Is higher coverage associated with lower under-five mortality?
+1. How has DTP3 coverage changed over time globally and in Kenya?
+2. How does coverage differ across WHO regions?
+3. Is higher coverage associated with lower under-five mortality?
 
 ## 2. Data
 
-Data come from the World Health Organization's Global Health Observatory (https://www.who.int/data/gho), accessed through its OData API on DATE. Indicators are DTP3 coverage, measles (MCV1) coverage, under-five mortality rate, and life expectancy at birth. Values are modelled country-level estimates.
+Data come from the World Health Organization's Global Health Observatory (https://www.who.int/data/gho), accessed through its OData API on 3 December 2026. Indicators are DTP3 coverage, measles (MCV1) coverage, under-five mortality rate, and life expectancy at birth. Values are modelled country-level estimates.
 
 ```{r}
 library(tidyverse)
@@ -35,16 +36,25 @@ library(here)
 
 df <- read_csv(here("data", "processed", "immunization_clean.csv"))
 
+# Latest year with DTP3 data (used for coverage-only analyses)
 latest_year <- max(df$year[!is.na(df$dtp3)])
 latest <- df |> filter(year == latest_year)
+
+# Latest year where DTP3, mortality and life expectancy all have data
+common_year <- max(df$year[!is.na(df$dtp3) & !is.na(df$u5mr) & !is.na(df$life_exp)])
+common <- df |> filter(year == common_year)
 ```
 
-The latest year with DTP3 data is **`r latest_year`**, covering **`r n_distinct(latest$country)`** countries and territories.
+The latest year with DTP3 data is **`r latest_year`**, covering **`r n_distinct(latest$country)`** countries and territories. Mortality and life expectancy estimates are available only up to **`r common_year`**, so analyses that combine them with DTP3 coverage use `r common_year`.
+
 ## 3. Results
 
 ### 3.1 Summary by WHO region
+
+Values are medians (with 25th and 75th percentiles) for `r common_year`.
+
 ```{r}
-latest |>
+common |>
   select(region, dtp3, mcv1, u5mr, life_exp) |>
   tbl_summary(
     by = region,
@@ -104,4 +114,171 @@ ggsave(here("outputs", "figures", "dtp3_trend.png"),
        p2, width = 8, height = 5)
 ```
 
+### 3.4 Coverage by WHO region
 
+```{r}
+p3 <- latest |>
+  filter(!is.na(dtp3), !is.na(region)) |>
+  ggplot(aes(x = reorder(region, dtp3, median), y = dtp3)) +
+  geom_boxplot(fill = "lightblue") +
+  coord_flip() +
+  labs(title = paste("DTP3 coverage by WHO region,", latest_year),
+       x = NULL,
+       y = "DTP3 coverage (%)") +
+  theme_minimal()
+
+p3
+ggsave(here("outputs", "figures", "dtp3_by_region.png"),
+       p3, width = 8, height = 5)
+```
+
+### 3.5 Coverage and child mortality
+
+```{r}
+p4 <- common |>
+  filter(!is.na(dtp3), !is.na(u5mr)) |>
+  ggplot(aes(x = dtp3, y = u5mr)) +
+  geom_point(alpha = 0.6) +
+  geom_smooth(method = "loess", formula = y ~ x, se = TRUE) +
+  labs(title = paste("DTP3 coverage vs. under-5 mortality,", common_year),
+       x = "DTP3 coverage (%)",
+       y = "Under-5 mortality (deaths per 1,000 live births)") +
+  theme_minimal()
+
+p4
+ggsave(here("outputs", "figures", "coverage_vs_mortality.png"),
+       p4, width = 8, height = 5)
+```
+
+### 3.6 Highest and lowest coverage
+
+Many countries share the same top coverage value, so the top 10 shown is one of several possible selections.
+
+```{r}
+extremes <- bind_rows(
+  latest |>
+    filter(!is.na(dtp3)) |>
+    slice_max(dtp3, n = 10, with_ties = FALSE) |>
+    mutate(rank_group = "Top 10"),
+  latest |>
+    filter(!is.na(dtp3)) |>
+    slice_min(dtp3, n = 10, with_ties = FALSE) |>
+    mutate(rank_group = "Bottom 10")
+)
+
+p5 <- ggplot(extremes, aes(x = reorder(country, dtp3), y = dtp3, fill = rank_group)) +
+  geom_col() +
+  coord_flip() +
+  labs(title = paste("Highest and lowest DTP3 coverage,", latest_year),
+       x = NULL,
+       y = "DTP3 coverage (%)",
+       fill = NULL) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+p5
+ggsave(here("outputs", "figures", "top_bottom_countries.png"),
+       p5, width = 8, height = 6)
+```
+
+### 3.7 Statistical tests
+
+**Do coverage levels differ across WHO regions?** Coverage is skewed and bounded at 100%, so I used a Kruskal-Wallis test, which does not assume a normal distribution.
+
+```{r}
+kruskal.test(dtp3 ~ region, data = latest)
+```
+
+**Is higher coverage associated with lower child mortality?** I used Spearman's rank correlation, which captures any consistently rising or falling relationship and is not distorted by outliers.
+
+```{r}
+cor.test(common$dtp3, common$u5mr, method = "spearman", exact = FALSE)
+```
+
+### 3.8 Kenya in context
+
+```{r}
+vars <- c("dtp3", "mcv1", "u5mr", "life_exp")
+
+kenya_row <- common |>
+  filter(country_code == "KEN") |>
+  select(all_of(vars)) |>
+  mutate(group = "Kenya")
+
+region_row <- common |>
+  filter(region == kenya_region) |>
+  summarise(across(all_of(vars), ~ median(.x, na.rm = TRUE))) |>
+  mutate(group = paste(kenya_region, "median"))
+
+global_row <- common |>
+  summarise(across(all_of(vars), ~ median(.x, na.rm = TRUE))) |>
+  mutate(group = "Global median")
+
+bind_rows(kenya_row, region_row, global_row) |>
+  select(group, all_of(vars)) |>
+  knitr::kable(digits = 1,
+               col.names = c("", "DTP3 (%)", "Measles (%)",
+                             "Under-5 mortality (per 1,000)",
+                             "Life expectancy (years)"))
+```
+
+```{r}
+#| include: false
+
+# Test results used in the text
+kw <- kruskal.test(dtp3 ~ region, data = latest)
+sp <- cor.test(common$dtp3, common$u5mr, method = "spearman", exact = FALSE)
+
+fmt_p <- function(p) if (p < 0.001) "p < 0.001" else paste0("p = ", signif(p, 2))
+
+rho <- unname(sp$estimate)
+strength <- case_when(abs(rho) < 0.3 ~ "weak",
+                      abs(rho) < 0.5 ~ "moderate",
+                      abs(rho) < 0.7 ~ "strong",
+                      TRUE ~ "very strong")
+
+# Kenya's trend
+ken <- trend |> filter(group == "Kenya", !is.na(dtp3))
+ken_first_year <- min(ken$year)
+ken_last_year  <- max(ken$year)
+ken_first <- round(ken$dtp3[ken$year == ken_first_year])
+ken_last  <- round(ken$dtp3[ken$year == ken_last_year])
+
+# Kenya vs region and world, latest year
+ken_latest  <- latest$dtp3[latest$country_code == "KEN"]
+reg_latest  <- median(latest$dtp3[latest$region == kenya_region], na.rm = TRUE)
+glob_latest <- median(latest$dtp3, na.rm = TRUE)
+
+# Regions
+reg_med <- latest |>
+  summarise(med = median(dtp3, na.rm = TRUE), .by = region) |>
+  arrange(desc(med))
+top_reg <- reg_med$region[1]
+top_med <- reg_med$med[1]
+low_reg <- reg_med$region[nrow(reg_med)]
+low_med <- reg_med$med[nrow(reg_med)]
+```
+
+## 4. Discussion
+
+**Kenya's trend.** Kenya's DTP3 coverage rose from `r ken_first`% in `r ken_first_year` to `r ken_last`% in `r ken_last_year`, but the path was uneven. Coverage fell sharply around 2002 to 2004, to the low 70s, before recovering, and it fluctuated again in the early 2010s. Kenya stayed above the average for the `r kenya_region` region for most of the period. In `r latest_year`, its coverage (`r ken_latest`%) was `r ifelse(ken_latest > reg_latest, "above", "below")` the regional median (`r round(reg_latest)`%) and `r ifelse(ken_latest > glob_latest, "above", "below")` the global median (`r round(glob_latest)`%).
+
+**Differences between regions.** DTP3 coverage differed significantly across WHO regions (Kruskal-Wallis chi-squared = `r round(kw$statistic, 1)`, df = `r kw$parameter`, `r fmt_p(kw$p.value)`). The `r top_reg` region had the highest median coverage (`r round(top_med)`%) and the `r low_reg` region the lowest (`r round(low_med)`%). Spread also varied: some regions show wide ranges across countries, while others cluster tightly around their median. This indicates real geographic gaps in immunization reach. The test shows that regions differ but not which pairs differ, so the boxplot is the better guide to where the gaps lie.
+
+**Coverage and child mortality.** In `r common_year`, countries with higher DTP3 coverage tended to have lower under-five mortality (Spearman rho = `r round(rho, 2)`, `r fmt_p(sp$p.value)`), a `r strength` negative association. Most countries follow this pattern, but a few lie well off it. This does not show that vaccination alone reduces child deaths: income, access to care, nutrition and conflict also influence both coverage and mortality, so the relationship should be read as an association, not a cause.
+
+### Limitations
+
+- Values are modelled estimates from WHO, not raw survey data.
+- The analysis is at country level (ecological), so it cannot describe individual children.
+- Association is not causation: income, health systems, conflict and other factors affect both coverage and mortality.
+- Regional and global averages weight every country equally, regardless of population size.
+- Data availability differs across indicators and years, so mortality and life expectancy figures come from `r common_year`.
+
+## 5. Conclusion
+
+DTP3 coverage varies widely across the world. In `r latest_year`, median coverage ranged from `r round(low_med)`% in the `r low_reg` region to `r round(top_med)`% in the `r top_reg` region. Kenya's coverage of `r ken_latest`% was `r ifelse(ken_latest > reg_latest, "above", "below")` its regional median and `r ifelse(ken_latest > glob_latest, "above", "below")` the global median, having risen from `r ken_first`% in `r ken_first_year` despite fluctuations along the way. Across countries, higher coverage was associated with lower under-five mortality (Spearman rho = `r round(rho, 2)`), but this is a descriptive association and does not prove that vaccination alone lowers deaths. Because these are modelled country-level estimates, subnational patterns within Kenya and the effect of the COVID-19 period are worth examining in future work.
+
+## 6. References
+
+World Health Organization. Global Health Observatory. https://www.who.int/data/gho. Accessed 3 December 2026.
