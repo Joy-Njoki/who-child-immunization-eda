@@ -40,11 +40,9 @@ latest <- df |> filter(year == latest_year)
 ```
 
 The latest year with DTP3 data is **`r latest_year`**, covering **`r n_distinct(latest$country)`** countries and territories.
-
 ## 3. Results
 
 ### 3.1 Summary by WHO region
-
 ```{r}
 latest |>
   select(region, dtp3, mcv1, u5mr, life_exp) |>
@@ -56,4 +54,54 @@ latest |>
                  life_exp ~ "Life expectancy (years)"),
     statistic = all_continuous() ~ "{median} ({p25}, {p75})"
   )
+```
+
+### 3.2 Distribution of DTP3 coverage
+
+```{r}
+p1 <- ggplot(latest, aes(dtp3)) +
+  geom_histogram(binwidth = 5, fill = "steelblue", colour = "white") +
+  labs(title = paste("Distribution of DTP3 coverage,", latest_year),
+       x = "DTP3 coverage (%)",
+       y = "Number of countries") +
+  theme_minimal()
+
+p1
+ggsave(here("outputs", "figures", "dtp3_distribution.png"),
+       p1, width = 8, height = 5)
+```
+
+### 3.3 Trend over time: Kenya, its region, and the world
+
+```{r}
+kenya_region <- df$region[df$country_code == "KEN"][1]
+
+trend <- bind_rows(
+  df |>
+    filter(country_code == "KEN") |>
+    summarise(dtp3 = mean(dtp3, na.rm = TRUE), .by = year) |>
+    mutate(group = "Kenya"),
+  df |>
+    filter(region == kenya_region) |>
+    summarise(dtp3 = mean(dtp3, na.rm = TRUE), .by = year) |>
+    mutate(group = paste(kenya_region, "average")),
+  df |>
+    summarise(dtp3 = mean(dtp3, na.rm = TRUE), .by = year) |>
+    mutate(group = "Global average")
+)
+
+p2 <- ggplot(trend, aes(year, dtp3, colour = group)) +
+  geom_line(linewidth = 1) +
+  labs(title = "DTP3 coverage over time",
+       x = "Year",
+       y = "DTP3 coverage (%)",
+       colour = NULL) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+p2
+ggsave(here("outputs", "figures", "dtp3_trend.png"),
+       p2, width = 8, height = 5)
+```
+
 
